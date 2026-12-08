@@ -1,0 +1,58 @@
+name: CloudGuard CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    name: Test & Terraform Validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies (if lockfile exists)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "No external npm dependencies required."
+          fi
+
+      - name: Run unit and threshold simulation tests
+        run: npm test
+
+      - name: Verify Lambda archive sources on Linux
+        run: |
+          test -f assets/initAsset/874B94F3D99032F4F0F8ABCAFB6268BF/index.mjs
+          test -f assets/compareTimeAsset/B983B0B8C5A2FDA5666ABCFD76DC4453/index.mjs
+          zip -j /tmp/init-check.zip assets/initAsset/874B94F3D99032F4F0F8ABCAFB6268BF/index.mjs
+          zip -j /tmp/compareTime-check.zip assets/compareTimeAsset/B983B0B8C5A2FDA5666ABCFD76DC4453/index.mjs
+          rm -f /tmp/init-check.zip /tmp/compareTime-check.zip
+
+      - name: Set up Terraform 1.9.5
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.5"
+          terraform_wrapper: false
+
+      - name: Terraform Init (no backend)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate

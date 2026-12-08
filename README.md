@@ -112,6 +112,25 @@ The test suite verifies:
 
 ---
 
+## CI/CD Workflow (GitHub Actions)
+
+The CI pipeline is defined in `.github/workflows/ci.yml` and runs on `ubuntu-latest` for:
+- Pushes to `main`
+- Pull requests targeting `main`
+- Manual `workflow_dispatch` triggers
+
+### What CI Checks
+1. **Node.js 22 & Unit Tests:** Sets up Node.js 22, installs dependencies if a `package-lock.json` is present, and runs `npm test`.
+2. **Lambda Archive Verification:** Verifies both Lambda `.mjs` source files and zip packaging on Linux.
+3. **Terraform 1.9.5 Validation:** Runs `terraform init -backend=false` and `terraform validate`.
+
+### CI Security Controls
+- Uses read-only `contents: read` workflow permissions.
+- Never hardcodes AWS credentials, never uploads Terraform state or plan files, and never runs `terraform apply` or `terraform destroy`.
+- Future Continuous Delivery (CD) will be added separately using GitHub OIDC authentication, remote Terraform state, and manual deployment approval.
+
+---
+
 ## Cost Considerations
 
 - **Lambda & Step Functions:** Executed every 5 minutes for reconciliation and on resource creation/deletion events (typically well within AWS Free Tier or pennies/month). Removed the disconnected VPC/Flow Logs from the original template to avoid VPC/NAT/FlowLog costs.
