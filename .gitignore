@@ -1,0 +1,16 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+*.tfvars.json
+.env
+.env.*
+node_modules/
+*.pem
+*.key
+crash.log
+crash.*.log
+**/lambda.zip
+git.txt

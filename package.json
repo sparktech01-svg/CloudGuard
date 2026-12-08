@@ -1,0 +1,13 @@
+{
+  "name": "ec2runtimemonitor-main",
+  "version": "1.0.0",
+  "description": "EC2 runtime monitor is a serverless solution to get a notification when an EC2 instance is running for a time exceeding a user defined threshold.",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/cloudguard.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs"
+}

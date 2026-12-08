@@ -1,0 +1,114 @@
+{
+  "Comment": "CloudGuard periodic resource reconciliation and 120-minute duration check state machine",
+  "StartAt": "ReconcileAndEvaluate",
+  "States": {
+    "ReconcileAndEvaluate": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${compareTimeArn}",
+        "Payload": {
+          "TableName": "${DynamoTableName}",
+          "ProjectName": "${ProjectName}",
+          "Threshold": "${Threshold}"
+        }
+      },
+      "ResultSelector": {
+        "CheckedCount.$": "$.Payload.CheckedCount",
+        "DiscoveredCount.$": "$.Payload.DiscoveredCount",
+        "DeletedCount.$": "$.Payload.DeletedCount",
+        "WarningCount.$": "$.Payload.WarningCount",
+        "Warnings.$": "$.Payload.Warnings"
+      },
+      "ResultPath": "$.Evaluation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "BackoffRate": 2,
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Fail"
+        }
+      ],
+      "Next": "HasWarnings?"
+    },
+    "HasWarnings?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.Evaluation.WarningCount",
+          "NumericGreaterThan": 0,
+          "Next": "PublishWarnings"
+        }
+      ],
+      "Default": "Success"
+    },
+    "PublishWarnings": {
+      "Type": "Map",
+      "ItemsPath": "$.Evaluation.Warnings",
+      "MaxConcurrency": 5,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "SendWarningEmail",
+        "States": {
+          "SendWarningEmail": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::sns:publish",
+            "Parameters": {
+              "TopicArn": "${SnsTopicArn}",
+              "Subject.$": "$.Subject",
+              "Message.$": "$.Message",
+              "MessageAttributes": {
+                "Target": {
+                  "DataType": "String",
+                  "StringValue": "${MonitorGroup}"
+                },
+                "ResourceType": {
+                  "DataType": "String",
+                  "StringValue.$": "$.ResourceType"
+                }
+              }
+            },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "BackoffRate": 2,
+                "IntervalSeconds": 1,
+                "MaxAttempts": 3
+              }
+            ],
+            "End": true
+          }
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Fail"
+        }
+      ],
+      "Next": "Success"
+    },
+    "Fail": {
+      "Type": "Fail"
+    },
+    "Success": {
+      "Type": "Succeed"
+    }
+  }
+}

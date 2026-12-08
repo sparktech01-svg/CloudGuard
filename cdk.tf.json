@@ -1,0 +1,561 @@
+{
+  "//": {
+    "metadata": {
+      "backend": "local",
+      "stackName": "cloudguard",
+      "version": "0.21.0-pre.21"
+    },
+    "outputs": {}
+  },
+  "provider": {
+    "aws": {}
+  },
+  "data": {
+    "archive_file": {
+      "compareTimeArchive": {
+        "output_file_mode": "0777",
+        "output_path": "assets/compareTimeAsset/B983B0B8C5A2FDA5666ABCFD76DC4453/lambda.zip",
+        "source_file": "assets/compareTimeAsset/B983B0B8C5A2FDA5666ABCFD76DC4453/index.mjs",
+        "type": "zip"
+      },
+      "initArchive": {
+        "output_file_mode": "0777",
+        "output_path": "assets/initAsset/874B94F3D99032F4F0F8ABCAFB6268BF/lambda.zip",
+        "source_file": "assets/initAsset/874B94F3D99032F4F0F8ABCAFB6268BF/index.mjs",
+        "type": "zip"
+      }
+    },
+    "aws_caller_identity": {
+      "callerIdentity": {}
+    },
+    "aws_iam_policy": {
+      "lambdaXrayPolicy": {
+        "arn": "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
+      }
+    },
+    "aws_iam_session_context": {
+      "iamSessionContext": {
+        "arn": "${data.aws_caller_identity.callerIdentity.arn}"
+      }
+    },
+    "aws_region": {
+      "currentRegion": {}
+    }
+  },
+  "resource": {
+    "aws_cloudtrail": {
+      "cloudTrail": {
+        "depends_on": [
+          "aws_s3_bucket_policy.cloudTrailBucketPolicy"
+        ],
+        "enable_logging": true,
+        "include_global_service_events": true,
+        "is_multi_region_trail": false,
+        "name": "${var.ProjectName}-trail",
+        "s3_bucket_name": "${aws_s3_bucket.cloudTrailBucket.id}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      }
+    },
+    "aws_cloudwatch_event_rule": {
+      "eventRuleCloudTrail": {
+        "description": "Capture CloudTrail management API calls for supported AWS resource creation and deletion",
+        "event_bus_name": "default",
+        "event_pattern": "{\n  \"detail-type\": [\"AWS API Call via CloudTrail\"],\n  \"source\": [\"aws.ec2\", \"aws.rds\", \"aws.elasticloadbalancing\", \"aws.s3\"],\n  \"detail\": {\n    \"eventName\": [\n      \"RunInstances\",\n      \"CreateVpc\",\n      \"DeleteVpc\",\n      \"CreateSubnet\",\n      \"DeleteSubnet\",\n      \"CreateVolume\",\n      \"DeleteVolume\",\n      \"CreateDBInstance\",\n      \"DeleteDBInstance\",\n      \"CreateNatGateway\",\n      \"DeleteNatGateway\",\n      \"AllocateAddress\",\n      \"ReleaseAddress\",\n      \"CreateLoadBalancer\",\n      \"DeleteLoadBalancer\",\n      \"CreateBucket\",\n      \"DeleteBucket\"\n    ]\n  }\n}",
+        "name": "${var.ProjectName}-cloudtrail-events",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      },
+      "eventRuleEc2State": {
+        "description": "Capture EC2 instance state changes (running, stopped, terminated)",
+        "event_bus_name": "default",
+        "event_pattern": "{\n  \"source\": [\"aws.ec2\"],\n  \"detail-type\": [\"EC2 Instance State-change Notification\"],\n  \"detail\": {\n    \"state\": [\"running\", \"stopped\", \"terminated\"]\n  }\n}",
+        "name": "${var.ProjectName}-ec2-state",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      },
+      "reconcileRule": {
+        "description": "Periodic resource reconciliation and 120-minute duration check",
+        "name": "${var.ProjectName}-reconcile",
+        "schedule_expression": "rate(5 minutes)",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      }
+    },
+    "aws_cloudwatch_event_target": {
+      "eventTargetCloudTrail": {
+        "arn": "${aws_sfn_state_machine.sfn2.state_machine_version_arn}",
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_sfn_state_machine.sfn2"
+          ]
+        },
+        "role_arn": "${aws_iam_role.eventTargetRole.arn}",
+        "rule": "${aws_cloudwatch_event_rule.eventRuleCloudTrail.name}"
+      },
+      "eventTargetEc2State": {
+        "arn": "${aws_sfn_state_machine.sfn2.state_machine_version_arn}",
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_sfn_state_machine.sfn2"
+          ]
+        },
+        "role_arn": "${aws_iam_role.eventTargetRole.arn}",
+        "rule": "${aws_cloudwatch_event_rule.eventRuleEc2State.name}"
+      },
+      "reconcileTarget": {
+        "arn": "${aws_sfn_state_machine.sfn1.state_machine_version_arn}",
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_sfn_state_machine.sfn1"
+          ]
+        },
+        "role_arn": "${aws_iam_role.schedulerRole.arn}",
+        "rule": "${aws_cloudwatch_event_rule.reconcileRule.name}"
+      }
+    },
+    "aws_cloudwatch_log_group": {
+      "logGroupCompareTime": {
+        "kms_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "log_group_class": "INFREQUENT_ACCESS",
+        "name": "/aws/lambda/${var.ProjectName}-compareTime",
+        "retention_in_days": 365
+      },
+      "logGroupInit": {
+        "kms_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "log_group_class": "INFREQUENT_ACCESS",
+        "name": "/aws/lambda/${var.ProjectName}-init",
+        "retention_in_days": 365
+      },
+      "logGroupSfn1": {
+        "kms_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "log_group_class": "INFREQUENT_ACCESS",
+        "name": "/aws/sfn/${var.ProjectName}-sfn1",
+        "retention_in_days": 365
+      },
+      "logGroupSfn2": {
+        "kms_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "log_group_class": "INFREQUENT_ACCESS",
+        "name": "/aws/sfn/${var.ProjectName}-sfn2",
+        "retention_in_days": 365
+      }
+    },
+    "aws_dynamodb_table": {
+      "dynamoDbTable": {
+        "attribute": [
+          {
+            "name": "ResourceKey",
+            "type": "S"
+          }
+        ],
+        "billing_mode": "PAY_PER_REQUEST",
+        "hash_key": "ResourceKey",
+        "name": "${var.ProjectName}",
+        "point_in_time_recovery": {
+          "enabled": true
+        },
+        "server_side_encryption": {
+          "enabled": true,
+          "kms_key_arn": "${aws_kms_alias.cmkAlias.arn}"
+        },
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      }
+    },
+    "aws_iam_policy": {
+      "compareTimePolicy": {
+        "description": "Least-privilege read-only IAM policy for CloudGuard compareTime/reconciliation Lambda",
+        "name": "${var.ProjectName}-compareTime",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"logs:CreateLogStream\",\n        \"logs:PutLogEvents\"\n      ],\n      \"Resource\": [\n        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/lambda/${var.ProjectName}-compareTime:*\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"ec2:DescribeInstances\",\n        \"ec2:DescribeVpcs\",\n        \"ec2:DescribeSubnets\",\n        \"ec2:DescribeVolumes\",\n        \"ec2:DescribeNatGateways\",\n        \"ec2:DescribeAddresses\",\n        \"rds:DescribeDBInstances\",\n        \"elasticloadbalancing:DescribeLoadBalancers\",\n        \"s3:ListAllMyBuckets\",\n        \"s3:GetBucketLocation\"\n      ],\n      \"Resource\": \"*\"\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"dynamodb:Scan\",\n        \"dynamodb:GetItem\",\n        \"dynamodb:PutItem\",\n        \"dynamodb:UpdateItem\"\n      ],\n      \"Resource\": [\n        \"${aws_dynamodb_table.dynamoDbTable.arn}\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"sns:Publish\"\n      ],\n      \"Resource\": [\n        \"${aws_sns_topic.snsDlqTopic.arn}\"\n      ]\n    }\n  ]\n}"
+      },
+      "eventTargetPolicy": {
+        "description": "IAM policy allowing EventBridge rules to start CloudGuard sfn2",
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_sfn_state_machine.sfn2"
+          ]
+        },
+        "name": "${var.ProjectName}-eventTarget",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"states:StartExecution\"\n      ],\n      \"Resource\": [\n        \"${aws_sfn_state_machine.sfn2.arn}\"\n      ],\n      \"Condition\": {\n        \"ForAnyValue:StringEquals\": {\n          \"states:StateMachineQualifier\": [\n            \"${trim(trimprefix(aws_sfn_state_machine.sfn2.state_machine_version_arn, aws_sfn_state_machine.sfn2.arn), \":\")}\"\n          ]\n        }\n      }\n    }\n  ]\n}"
+      },
+      "initPolicy": {
+        "description": "Least-privilege IAM policy for CloudGuard init ingestion Lambda",
+        "name": "${var.ProjectName}-init",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"logs:CreateLogStream\",\n        \"logs:PutLogEvents\"\n      ],\n      \"Resource\": [\n        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/lambda/${var.ProjectName}-init:*\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"dynamodb:PutItem\",\n        \"dynamodb:UpdateItem\"\n      ],\n      \"Resource\": [\n        \"${aws_dynamodb_table.dynamoDbTable.arn}\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"sns:Publish\"\n      ],\n      \"Resource\": [\n        \"${aws_sns_topic.snsDlqTopic.arn}\"\n      ]\n    }\n  ]\n}"
+      },
+      "schedulerPolicy": {
+        "description": "IAM policy allowing periodic EventBridge rule to start CloudGuard sfn1",
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_sfn_state_machine.sfn1"
+          ]
+        },
+        "name": "${var.ProjectName}-scheduler",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"states:StartExecution\"\n      ],\n      \"Resource\": [\n        \"${aws_sfn_state_machine.sfn1.arn}\"\n      ],\n      \"Condition\": {\n        \"ForAnyValue:StringEquals\": {\n          \"states:StateMachineQualifier\": [\n            \"${trim(trimprefix(aws_sfn_state_machine.sfn1.state_machine_version_arn, aws_sfn_state_machine.sfn1.arn), \":\")}\"\n          ]\n        }\n      }\n    }\n  ]\n}"
+      },
+      "sfn1Policy": {
+        "description": "IAM policy assigned to CloudGuard sfn1 state machine",
+        "name": "${var.ProjectName}-sfn1",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"lambda:InvokeFunction\"\n      ],\n      \"Resource\": [\n        \"${aws_lambda_function.compareTime.qualified_arn}\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"sns:Publish\"\n      ],\n      \"Resource\": [\n        \"${aws_sns_topic.snsTopic.arn}\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"logs:CreateLogDelivery\",\n        \"logs:CreateLogStream\",\n        \"logs:GetLogDelivery\",\n        \"logs:UpdateLogDelivery\",\n        \"logs:DeleteLogDelivery\",\n        \"logs:ListLogDeliveries\",\n        \"logs:PutLogEvents\",\n        \"logs:PutResourcePolicy\",\n        \"logs:DescribeResourcePolicies\",\n        \"logs:DescribeLogGroups\"\n      ],\n      \"Resource\": \"*\"\n    }\n  ]\n}"
+      },
+      "sfn2Policy": {
+        "description": "IAM policy assigned to CloudGuard sfn2 state machine",
+        "name": "${var.ProjectName}-sfn2",
+        "path": "/${var.ProjectName}/",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"lambda:InvokeFunction\"\n      ],\n      \"Resource\": [\n        \"${aws_lambda_function.init.qualified_arn}\"\n      ]\n    },\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\n        \"logs:CreateLogDelivery\",\n        \"logs:CreateLogStream\",\n        \"logs:GetLogDelivery\",\n        \"logs:UpdateLogDelivery\",\n        \"logs:DeleteLogDelivery\",\n        \"logs:ListLogDeliveries\",\n        \"logs:PutLogEvents\",\n        \"logs:PutResourcePolicy\",\n        \"logs:DescribeResourcePolicies\",\n        \"logs:DescribeLogGroups\"\n      ],\n      \"Resource\": \"*\"\n    }\n  ]\n}"
+      }
+    },
+    "aws_iam_role": {
+      "compareTimeRole": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"lambda.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by CloudGuard compareTime Lambda",
+        "name": "${var.ProjectName}-compareTime",
+        "path": "/${var.ProjectName}/"
+      },
+      "eventTargetRole": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"events.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by EventBridge for CloudGuard sfn2",
+        "name": "${var.ProjectName}-eventTarget",
+        "path": "/${var.ProjectName}/"
+      },
+      "initRole": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"lambda.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by CloudGuard init Lambda",
+        "name": "${var.ProjectName}-init",
+        "path": "/${var.ProjectName}/"
+      },
+      "schedulerRole": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"events.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by EventBridge periodic rule for CloudGuard sfn1",
+        "name": "${var.ProjectName}-scheduler",
+        "path": "/${var.ProjectName}/"
+      },
+      "sfn1Role": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"states.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by CloudGuard sfn1",
+        "name": "${var.ProjectName}-sfn1",
+        "path": "/${var.ProjectName}/"
+      },
+      "sfn2Role": {
+        "assume_role_policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"states.amazonaws.com\"\n      },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"${data.aws_caller_identity.callerIdentity.account_id}\"\n        }\n      }\n    }\n  ]\n}",
+        "description": "IAM role assumed by CloudGuard sfn2",
+        "name": "${var.ProjectName}-sfn2",
+        "path": "/${var.ProjectName}/"
+      }
+    },
+    "aws_iam_role_policy_attachment": {
+      "compareTimeRolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.compareTimePolicy.arn}",
+        "role": "${aws_iam_role.compareTimeRole.name}"
+      },
+      "compareTimeRolePolicyAttachmentXray": {
+        "policy_arn": "${data.aws_iam_policy.lambdaXrayPolicy.arn}",
+        "role": "${aws_iam_role.compareTimeRole.name}"
+      },
+      "eventTargetRolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.eventTargetPolicy.arn}",
+        "role": "${aws_iam_role.eventTargetRole.name}"
+      },
+      "initRolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.initPolicy.arn}",
+        "role": "${aws_iam_role.initRole.name}"
+      },
+      "initRolePolicyAttachmentXray": {
+        "policy_arn": "${data.aws_iam_policy.lambdaXrayPolicy.arn}",
+        "role": "${aws_iam_role.initRole.name}"
+      },
+      "schedulerRolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.schedulerPolicy.arn}",
+        "role": "${aws_iam_role.schedulerRole.name}"
+      },
+      "sfn1RolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.sfn1Policy.arn}",
+        "role": "${aws_iam_role.sfn1Role.name}"
+      },
+      "sfn1RolePolicyAttachmentXray": {
+        "policy_arn": "${data.aws_iam_policy.lambdaXrayPolicy.arn}",
+        "role": "${aws_iam_role.sfn1Role.name}"
+      },
+      "sfn2RolePolicyAttachment": {
+        "policy_arn": "${aws_iam_policy.sfn2Policy.arn}",
+        "role": "${aws_iam_role.sfn2Role.name}"
+      },
+      "sfn2RolePolicyAttachmentXray": {
+        "policy_arn": "${data.aws_iam_policy.lambdaXrayPolicy.arn}",
+        "role": "${aws_iam_role.sfn2Role.name}"
+      }
+    },
+    "aws_kms_alias": {
+      "cmkAlias": {
+        "name": "alias/${var.ProjectName}",
+        "target_key_id": "${aws_kms_key.cmk.arn}"
+      }
+    },
+    "aws_kms_key": {
+      "cmk": {
+        "customer_master_key_spec": "SYMMETRIC_DEFAULT",
+        "deletion_window_in_days": 7,
+        "enable_key_rotation": true,
+        "policy": "\n{\n    \"Version\": \"2012-10-17\",\n    \"Id\": \"${var.ProjectName}\",\n    \"Statement\": [\n        {\n            \"Sid\": \"Enable IAM User Permissions\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"AWS\": \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:root\"\n            },\n            \"Action\": \"kms:*\",\n            \"Resource\": \"*\"\n        },\n        {\n            \"Sid\": \"Allow current role or IAM user\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"AWS\": \"${data.aws_iam_session_context.iamSessionContext.arn}\"\n            },\n            \"Action\": \"kms:*\",\n            \"Resource\": \"*\"\n        },\n        {\n            \"Sid\": \"Allow X-ray\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"Service\": \"xray.amazonaws.com\"\n            },\n            \"Action\": [\n                \"kms:Encrypt*\",\n                \"kms:Decrypt*\",\n                \"kms:ReEncrypt*\",\n                \"kms:GenerateDataKey*\",\n                \"kms:DescribeKey*\"\n            ],\n            \"Resource\": [\"*\"]\n        },\n        {\n            \"Sid\": \"Allow CloudWatch\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"Service\": \"logs.amazonaws.com\"\n            },\n            \"Action\": [\n                \"kms:Encrypt*\",\n                \"kms:Decrypt*\",\n                \"kms:ReEncrypt*\",\n                \"kms:GenerateDataKey*\",\n                \"kms:DescribeKey*\"\n            ],\n            \"Resource\": \"*\",\n            \"Condition\": {\n                \"ArnEquals\": {\n                    \"kms:EncryptionContext:aws:logs:arn\": [\n                        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/lambda/${var.ProjectName}-compareTime\",\n                        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/lambda/${var.ProjectName}-init\",\n                        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/sfn/${var.ProjectName}-sfn1\",\n                        \"arn:aws:logs:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:log-group:/aws/sfn/${var.ProjectName}-sfn2\"\n                    ]\n                }\n            }\n        },\n        {\n            \"Sid\": \"Allow SNS topic and SNS publisher\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"Service\": \"sns.amazonaws.com\",\n                \"AWS\": [\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-sfn1\",\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-sfn2\",\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-init\",\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-compareTime\"\n                ]\n            },\n            \"Action\": [\n                \"kms:Encrypt*\",\n                \"kms:Decrypt*\",\n                \"kms:ReEncrypt*\",\n                \"kms:GenerateDataKey*\",\n                \"kms:DescribeKey*\"\n            ],\n            \"Resource\": \"*\",\n            \"Condition\": {\n                \"ArnEquals\": {\n                    \"kms:EncryptionContext:aws:sns:topicArn\": [\n                        \"arn:aws:sns:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:${tobool(lower(var.FifoTopic)) ? format(\"%s%s\", var.ProjectName, \".fifo\") : format(\"%s\", var.ProjectName)}\",\n                        \"arn:aws:sns:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:${tobool(lower(var.FifoTopic)) ? format(\"%s%s\", var.ProjectName, \"Dlq.fifo\") : format(\"%s%s\", var.ProjectName, \"Dlq\")}\"\n                    ]\n                }\n            }\n        },\n        {\n            \"Sid\": \"Allow Lambdas to use KMS for DynamoDB\",\n            \"Effect\": \"Allow\",\n            \"Principal\": {\n                \"AWS\": [\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-init\",\n                    \"arn:aws:iam::${data.aws_caller_identity.callerIdentity.account_id}:role/${var.ProjectName}/${var.ProjectName}-compareTime\"\n                ]\n            },\n            \"Action\": [\n                \"kms:Encrypt\",\n                \"kms:Decrypt\",\n                \"kms:ReEncrypt*\",\n                \"kms:GenerateDataKey*\",\n                \"kms:DescribeKey\",\n                \"kms:CreateGrant\",\n                \"kms:Describe*\",\n                \"kms:Get*\",\n                \"kms:List*\",\n                \"kms:RevokeGrant\"\n            ],\n            \"Resource\": [\"*\"],\n            \"Condition\": {\n                \"StringLike\": {\n                    \"kms:ViaService\": \"dynamodb.*.amazonaws.com\"\n                },\n                \"StringEquals\": {\n                    \"kms:EncryptionContext:aws:dynamodb:tableName\": [\"${var.ProjectName}\"],\n                    \"kms:EncryptionContext:aws:dynamodb:subscriberId\": [\"${data.aws_caller_identity.callerIdentity.account_id}\"]\n                }\n            }\n        }\n    ]\n}\n"
+      }
+    },
+    "aws_lambda_function": {
+      "compareTime": {
+        "dead_letter_config": {
+          "target_arn": "${aws_sns_topic.snsDlqTopic.arn}"
+        },
+        "depends_on": [
+          "aws_cloudwatch_log_group.logGroupCompareTime"
+        ],
+        "environment": {
+          "variables": {
+            "DYNAMODB_TABLE": "${var.ProjectName}",
+            "PROJECT_NAME": "${var.ProjectName}",
+            "THRESHOLD_MINUTES": "${var.Threshold}"
+          }
+        },
+        "filename": "${data.archive_file.compareTimeArchive.output_path}",
+        "function_name": "${var.ProjectName}-compareTime",
+        "handler": "index.handler",
+        "memory_size": 256,
+        "publish": true,
+        "role": "${aws_iam_role.compareTimeRole.arn}",
+        "runtime": "nodejs22.x",
+        "source_code_hash": "${data.archive_file.compareTimeArchive.output_base64sha256}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        },
+        "timeout": 60,
+        "tracing_config": {
+          "mode": "Active"
+        }
+      },
+      "init": {
+        "dead_letter_config": {
+          "target_arn": "${aws_sns_topic.snsDlqTopic.arn}"
+        },
+        "depends_on": [
+          "aws_cloudwatch_log_group.logGroupInit"
+        ],
+        "environment": {
+          "variables": {
+            "DYNAMODB_TABLE": "${var.ProjectName}",
+            "PROJECT_NAME": "${var.ProjectName}",
+            "THRESHOLD_MINUTES": "${var.Threshold}"
+          }
+        },
+        "filename": "${data.archive_file.initArchive.output_path}",
+        "function_name": "${var.ProjectName}-init",
+        "handler": "index.handler",
+        "memory_size": 128,
+        "publish": true,
+        "role": "${aws_iam_role.initRole.arn}",
+        "runtime": "nodejs22.x",
+        "source_code_hash": "${data.archive_file.initArchive.output_base64sha256}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        },
+        "timeout": 30,
+        "tracing_config": {
+          "mode": "Active"
+        }
+      }
+    },
+    "aws_s3_bucket": {
+      "cloudTrailBucket": {
+        "bucket_prefix": "${lower(var.ProjectName)}-cloudtrail-",
+        "force_destroy": true,
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      }
+    },
+    "aws_s3_bucket_lifecycle_configuration": {
+      "cloudTrailBucketLifecycle": {
+        "bucket": "${aws_s3_bucket.cloudTrailBucket.id}",
+        "rule": [
+          {
+            "expiration": {
+              "days": 7
+            },
+            "id": "expire-cloudtrail-logs",
+            "status": "Enabled"
+          }
+        ]
+      }
+    },
+    "aws_s3_bucket_policy": {
+      "cloudTrailBucketPolicy": {
+        "bucket": "${aws_s3_bucket.cloudTrailBucket.id}",
+        "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AWSCloudTrailAclCheck\",\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"cloudtrail.amazonaws.com\"\n      },\n      \"Action\": \"s3:GetBucketAcl\",\n      \"Resource\": \"${aws_s3_bucket.cloudTrailBucket.arn}\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"aws:SourceArn\": \"arn:aws:cloudtrail:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:trail/${var.ProjectName}-trail\"\n        }\n      }\n    },\n    {\n      \"Sid\": \"AWSCloudTrailWrite\",\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Service\": \"cloudtrail.amazonaws.com\"\n      },\n      \"Action\": \"s3:PutObject\",\n      \"Resource\": \"${aws_s3_bucket.cloudTrailBucket.arn}/AWSLogs/${data.aws_caller_identity.callerIdentity.account_id}/*\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"s3:x-amz-acl\": \"bucket-owner-full-control\",\n          \"aws:SourceArn\": \"arn:aws:cloudtrail:${data.aws_region.currentRegion.name}:${data.aws_caller_identity.callerIdentity.account_id}:trail/${var.ProjectName}-trail\"\n        }\n      }\n    }\n  ]\n}"
+      }
+    },
+    "aws_s3_bucket_public_access_block": {
+      "cloudTrailBucketPab": {
+        "block_public_acls": true,
+        "block_public_policy": true,
+        "bucket": "${aws_s3_bucket.cloudTrailBucket.id}",
+        "ignore_public_acls": true,
+        "restrict_public_buckets": true
+      }
+    },
+    "aws_sfn_state_machine": {
+      "sfn1": {
+        "definition": "${templatefile(\"assets/sfn1Asset/3F090A576A414C1B0BF16A3E66642035/sfn1.json\", {\"compareTimeArn\" = aws_lambda_function.compareTime.qualified_arn, \"DynamoTableName\" = var.ProjectName, \"ProjectName\" = var.ProjectName, \"Threshold\" = var.Threshold, \"SnsTopicArn\" = aws_sns_topic.snsTopic.arn, \"MonitorGroup\" = var.MonitorGroup})}",
+        "depends_on": [
+          "aws_cloudwatch_log_group.logGroupSfn1"
+        ],
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_lambda_function.compareTime"
+          ]
+        },
+        "logging_configuration": {
+          "include_execution_data": true,
+          "level": "ERROR",
+          "log_destination": "${aws_cloudwatch_log_group.logGroupSfn1.arn}:*"
+        },
+        "name": "${var.ProjectName}-sfn1",
+        "publish": true,
+        "role_arn": "${aws_iam_role.sfn1Role.arn}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        },
+        "tracing_configuration": {
+          "enabled": true
+        }
+      },
+      "sfn2": {
+        "definition": "${templatefile(\"assets/sfn2Asset/9CE7A79B8ACE172F8D1F13F0A75E106D/sfn2.json\", {\"Threshold\" = var.Threshold, \"LambdaFunctionArn\" = aws_lambda_function.init.qualified_arn, \"ProjectName\" = var.ProjectName})}",
+        "depends_on": [
+          "aws_cloudwatch_log_group.logGroupSfn2"
+        ],
+        "lifecycle": {
+          "replace_triggered_by": [
+            "aws_lambda_function.init"
+          ]
+        },
+        "logging_configuration": {
+          "include_execution_data": true,
+          "level": "ERROR",
+          "log_destination": "${aws_cloudwatch_log_group.logGroupSfn2.arn}:*"
+        },
+        "name": "${var.ProjectName}-sfn2",
+        "publish": true,
+        "role_arn": "${aws_iam_role.sfn2Role.arn}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        },
+        "tracing_configuration": {
+          "enabled": true
+        }
+      }
+    },
+    "aws_sns_topic": {
+      "snsDlqTopic": {
+        "fifo_topic": "${tobool(lower(var.FifoTopic))}",
+        "kms_master_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "name": "${tobool(lower(var.FifoTopic)) ? format(\"%s%s\", var.ProjectName, \"Dlq.fifo\") : format(\"%s%s\", var.ProjectName, \"Dlq\")}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      },
+      "snsTopic": {
+        "fifo_topic": "${tobool(lower(var.FifoTopic))}",
+        "kms_master_key_id": "${aws_kms_alias.cmkAlias.arn}",
+        "name": "${tobool(lower(var.FifoTopic)) ? format(\"%s%s\", var.ProjectName, \".fifo\") : format(\"%s\", var.ProjectName)}",
+        "tags": {
+          "ManagedBy": "CloudGuard",
+          "Project": "${var.ProjectName}"
+        }
+      }
+    },
+    "aws_sns_topic_subscription": {
+      "emailSubscription": {
+        "count": "${var.NotificationEmail != \"\" ? 1 : 0}",
+        "endpoint": "${var.NotificationEmail}",
+        "protocol": "email",
+        "topic_arn": "${aws_sns_topic.snsTopic.arn}"
+      }
+    }
+  },
+  "terraform": {
+    "required_providers": {
+      "archive": {
+        "version": ">= 2.4.1"
+      },
+      "aws": {
+        "version": ">= 5.31.0"
+      }
+    }
+  },
+  "variable": {
+    "FifoTopic": {
+      "default": "false",
+      "type": "string",
+      "validation": [
+        {
+          "condition": "${can(regex(\"^(True)|(true)|(False)|(false)$\", var.FifoTopic))}",
+          "error_message": "Error. Wrong FifoTopic TF variable"
+        }
+      ]
+    },
+    "MonitorGroup": {
+      "default": "all",
+      "type": "string",
+      "validation": [
+        {
+          "condition": "${can(regex(\"^[a-z0-9]+$\", var.MonitorGroup))}",
+          "error_message": "Error. Wrong MonitorGroup TF variable"
+        }
+      ]
+    },
+    "NotificationEmail": {
+      "default": "",
+      "description": "Optional email address to subscribe to CloudGuard SNS warning notifications",
+      "type": "string"
+    },
+    "ProjectName": {
+      "default": "CloudGuard",
+      "type": "string",
+      "validation": [
+        {
+          "condition": "${can(regex(\"^[A-Za-z0-9-]+$\", var.ProjectName))}",
+          "error_message": "Error. Wrong ProjectName TF variable"
+        }
+      ]
+    },
+    "Threshold": {
+      "default": "120",
+      "description": "Monitoring threshold in minutes (default: 120 minutes / 2 hours)",
+      "type": "string",
+      "validation": [
+        {
+          "condition": "${can(regex(\"^[0-9]+$\", var.Threshold))}",
+          "error_message": "Error. Wrong Threshold TF variable"
+        }
+      ]
+    }
+  }
+}

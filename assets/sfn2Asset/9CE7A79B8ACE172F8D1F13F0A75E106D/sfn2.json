@@ -1,0 +1,59 @@
+{
+  "Comment": "CloudGuard real-time CloudTrail and EC2 state-change event ingestion state machine",
+  "StartAt": "IngestResourceEvent",
+  "States": {
+    "IngestResourceEvent": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${LambdaFunctionArn}",
+        "Payload": {
+          "Event.$": "$",
+          "TableName": "${ProjectName}",
+          "ProjectName": "${ProjectName}",
+          "Threshold": "${Threshold}"
+        }
+      },
+      "ResultPath": "$.InitResult",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "SyntaxError"
+          ],
+          "IntervalSeconds": 0,
+          "MaxAttempts": 0,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "BackoffRate": 2,
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "SyntaxError"
+          ],
+          "Next": "Fail"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Fail"
+        }
+      ],
+      "Next": "Success"
+    },
+    "Fail": {
+      "Type": "Fail"
+    },
+    "Success": {
+      "Type": "Succeed"
+    }
+  }
+}
